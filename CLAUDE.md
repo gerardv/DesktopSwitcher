@@ -1,0 +1,65 @@
+# DesktopSwitcher
+
+Hourly Unsplash wallpaper for desktop + lock screen, via two scheduled tasks. User-facing overview and
+setup: [README.md](README.md). This file holds the *why* and the gotchas.
+
+## Architecture decisions
+
+**Scheduled Task, not a Windows service (no NSSM).** The work is a few seconds per hour; Task
+Scheduler gives catch-up of missed runs (`-StartWhenAvailable`), network/battery conditions and no
+long-running process. NSSM is unmaintained since 2014.
+
+**Two tasks, because of Session 0 isolation.**
+- `\DesktopSwitcher\Download` runs as **SYSTEM**: HKLM `PersonalizationCSP` needs admin.
+- `\DesktopSwitcher\Apply` runs as the **interactive user**: SYSTEM lives in Session 0 and cannot
+  change the user's desktop. The CSP alone only takes effect at next logon / policy refresh.
+- Download *starts* Apply at the end (`Start-ScheduledTask`) — one schedule, Apply never runs ahead of
+  a download. Apply also has an at-logon trigger.
+
+**Windows PowerShell 5.1 for both tasks.** The lock screen call (`Windows.System.UserProfile.LockScreen
+.SetImageFileAsync`) is WinRT; PowerShell 7 (.NET 5+) dropped built-in WinRT projection
+(would need shipping `Microsoft.Windows.SDK.NET.dll`). Download could run on 7 but shares
+`DesktopSwitcher.Common.ps1`, so one runtime keeps it simple. Keep all scripts 5.1-compatible.
+
+**PersonalizationCSP values** (`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\PersonalizationCSP`):
+`DesktopImagePath`, `DesktopImageUrl`, `DesktopImageStatus` (DWORD 1) and the same three for
+`LockScreenImage*`. These are *values* under one key, not subkeys; without `Status = 1` nothing
+happens. Once set, the user can't pick a background in Settings. `-Uninstall` deliberately removes
+only the tasks, not these values (user's choice, 2026-11-17).
+
+**Photo source selection.** Config has `Topics` (slugs) and `Collections` (IDs). Each run picks *one*
+random source, then a random photo from it — every source weighs equally regardless of size.
+`/photos/random` wants topic **IDs**, so the slug is resolved via `/topics/{slug}` each run.
+Collections need IDs too (names don't work) — `Find-UnsplashCollection.ps1 -Query`/`-Id`/`-Topics`.
+Avoid `illustration-*` topics (drawings, not photos).
+
+**Unsplash API.** Only the **Access Key** is used (`Authorization: Client-ID …`); the Secret Key is
+for OAuth user flows. Both are 43 chars, so "OAuth error: The access token is invalid" with a
+well-formed key = probably the Secret Key was filled in. API guidelines: call
+`links.download_location` per used photo; attribution goes into the `.json` next to each image.
+3 calls per run → hourly is far below the 50 req/h demo limit.
+
+## Files & secrets
+
+- `DesktopSwitcher.local.ps1` (gitignored) holds `$UnsplashAccessKey`. Never print it; check it
+  masked (length/prefix) only.
+- `wallpapers\` and `logs\` are gitignored. File names start with a timestamp, so name sort = age;
+  `KeepCount` (config) applies, the current image is never removed. Hourly → 20 ≈ last 20 hours.
+- Log lines carry the account (`[SYSTEM]` vs. user) — the quickest way to see which task did what.
+
+## Gotchas
+
+- **5.1 execution policy is `Undefined` (= Restricted) on this machine**; only pwsh 7 has
+  `RemoteSigned`. The tasks therefore pass `-ExecutionPolicy RemoteSigned` (process scope). From
+  Claude Code, test 5.1 compatibility by parsing inline (`Parser]::ParseFile`) via
+  `env -u PSModulePath powershell.exe -NoProfile -Command …`; run the scripts themselves with
+  `pwsh -NoProfile -File …`. See `~/.claude/notes/powershell.md`.
+- **A non-admin session can't see the SYSTEM task** (`Get-ScheduledTask` omits it, `schtasks` says
+  "Access is denied"). The installer prints task/script/interval/next run at the end for that reason;
+  otherwise verify via the log.
+- **Installing needs elevation, and `!` runs bash.** Hand the user:
+  `! pwsh -NoProfile -Command "Start-Process pwsh -Verb RunAs -ArgumentList '-NoProfile','-NoExit','-File','<repo>/Install-DesktopSwitcher.ps1'"`
+  (`<repo>` = absolute repo path with forward slashes; add `'-UserId','DOMAIN\user'` if elevating with a separate admin account, else
+  Apply binds to the admin).
+- The Apply task launches via `conhost.exe --headless` so no console window flashes every hour.
+- `foreach (…) { … } | Format-List` is a parse error — wrap the statement in `$( … )`.

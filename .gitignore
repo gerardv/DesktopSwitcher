@@ -1,0 +1,6 @@
+# Secrets (Unsplash API key)
+*.local.ps1
+
+# Downloaded wallpapers and logs stay local
+wallpapers/
+logs/
