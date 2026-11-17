@@ -17,8 +17,20 @@ Both tasks use Windows PowerShell 5.1 (`powershell.exe`): the lock screen API is
 
 ## Setup
 
-1. `Copy-Item DesktopSwitcher.local.ps1.example DesktopSwitcher.local.ps1` and fill in your Unsplash access key (file is gitignored).
-   Only the **Access Key** is needed (sent as `Client-ID`); the Secret Key is for OAuth user flows.
+1. Get an Unsplash access key (free):
+   1. Create an account on [unsplash.com](https://unsplash.com/join) if you don't have one.
+   2. Go to [unsplash.com/developers](https://unsplash.com/developers) and click **Register as a developer**
+      (one-time; until you do, you can't create applications).
+   3. Go to [Your apps](https://unsplash.com/oauth/applications) → **New Application**, accept the
+      API guidelines and give it a name and description (e.g. "DesktopSwitcher – personal wallpaper").
+   4. On the app page, scroll to **Keys** and copy the **Access Key**. You don't need the Secret Key
+      (that's for OAuth user flows); filling it in gives "OAuth error: The access token is invalid".
+
+   The new app runs in *demo* mode (50 requests/hour). That's plenty: each run makes 3 calls, so
+   hourly switching uses 3/hour. No production approval needed for personal use.
+
+   Then `Copy-Item DesktopSwitcher.local.ps1.example DesktopSwitcher.local.ps1` and paste the key
+   into `$UnsplashAccessKey` (the file is gitignored).
 2. Pick sources in `DesktopSwitcher.config.psd1`: topic slugs in `Topics`, collection IDs in `Collections`.
    Each run picks one random source, then a random photo from it.
    ```powershell
