@@ -44,6 +44,18 @@ sends `application/json` without a charset; 5.1 then decodes it as ISO-8859-1, s
 the `.json` as `GjÃ³gv` (fixed 2026-11-25). The helper decodes the raw bytes as UTF-8. Image downloads
 (`-OutFile`) are binary and unaffected. Keep `.ps1` files ASCII-only — 5.1 reads BOM-less scripts as ANSI.
 
+**Caption burned into the image** (`Add-PhotoCaption`, System.Drawing, in Download before the `.tmp` →
+`.jpg` move), not a clickable link: Windows has no click action on the wallpaper, and Spotlight's
+"Learn about this picture" icon can't be reused (user chose caption only, 2026-11-25).
+- Placement is computed for *Fill* cropping: the area visible on both 16:9 and 16:10 screens, then
+  2.5% from the right and 7% up (taskbar / lock screen icons). A fixed % of the full image would be
+  cropped away on 4:3 and 3:2 photos. Font sizes scale with that visible width.
+- Text: `location.name`, but `city, country` when the name contains a digit (it's sometimes a street
+  address), else `alt_description`; line 2 is the Unsplash attribution format. Not `description` —
+  that is the photographer's free text, often a paragraph with URLs.
+- A caption failure logs WARN and keeps the plain image. GDI+ does no font fallback, so CJK place
+  names would show as boxes (none seen yet).
+
 ## Files & secrets
 
 - `DesktopSwitcher.local.ps1` (gitignored) holds `$UnsplashAccessKey`. Never print it; check it

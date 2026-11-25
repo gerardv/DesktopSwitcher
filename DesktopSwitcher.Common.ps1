@@ -67,3 +67,114 @@ function Invoke-UnsplashApi {
     $result   = [Text.Encoding]::UTF8.GetString($response.RawContentStream.ToArray()) | ConvertFrom-Json
     $result   # via a variable, so a JSON array is enumerated (5.1's ConvertFrom-Json emits it as one object)
 }
+
+function Get-PhotoCaption {
+    # Caption lines for a photo: what/where (location, else the short alt text), then the
+    # attribution in the format the Unsplash API guidelines ask for.
+    param([Parameter(Mandatory)]$Photo)
+    $loc   = $Photo.location
+    $title = $loc.name
+    # location.name is free text, sometimes a full street address ('7 Eysturi a Veg, Gjogv 476, ...');
+    # then prefer the structured city/country when present
+    $place = @($loc.city, $loc.country) | Where-Object { $_ }
+    if ($title -match '\d' -and $place) { $title = $place -join ', ' }
+    if (-not $title) { $title = $Photo.alt_description }
+    if ($title) {
+        $title = ($title -replace '\s+', ' ').Trim()
+        $title = $title.Substring(0, 1).ToUpper() + $title.Substring(1)
+    }
+    @($title, "Photo by $($Photo.user.name) on Unsplash") | Where-Object { $_ }
+}
+
+function Add-PhotoCaption {
+    # Draws the caption lines bottom-right on a JPEG, on a semi-transparent band, and saves it in place.
+    # Sizes scale with the image width (Fill scales the image to the screen width in the common case).
+    # Wallpaper and lock screen use Fill, which crops whatever does not fit the screen's aspect ratio;
+    # the caption is placed inside the part that stays visible on both 16:9 and 16:10 screens.
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string[]]$Lines,
+        [int]$Quality = 92
+    )
+    Add-Type -AssemblyName System.Drawing
+
+    # Load from a memory copy, so the file itself is not locked while we write the result
+    $stream = New-Object IO.MemoryStream (, [IO.File]::ReadAllBytes($Path))
+    $img    = [Drawing.Image]::FromStream($stream)
+    $g = $null; $fonts = @(); $band = $null; $shape = $null
+    try {
+        $w = $img.Width; $h = $img.Height
+
+        # Visible area = intersection of the Fill crops for 16:9 and 16:10
+        $visW = $w; $visH = $h
+        foreach ($aspect in (16 / 9), (16 / 10)) {
+            if ($w / $h -gt $aspect) { $visW = [Math]::Min($visW, $h * $aspect) }
+            else                     { $visH = [Math]::Min($visH, $w / $aspect) }
+        }
+        $right  = $w - ($w - $visW) / 2 - $visW * 0.025   # 2.5% from the visible right edge
+        $bottom = $h - ($h - $visH) / 2 - $visH * 0.07    # 7% up: clears the taskbar and lock screen icons
+        $maxTextW = $visW * 0.45
+
+        $g = [Drawing.Graphics]::FromImage($img)
+        $g.SmoothingMode     = [Drawing.Drawing2D.SmoothingMode]::AntiAlias
+        $g.TextRenderingHint = [Drawing.Text.TextRenderingHint]::AntiAlias
+
+        $px    = [Drawing.GraphicsUnit]::Pixel
+        $fonts = @(
+            (New-Object Drawing.Font('Segoe UI Semibold', [float]($visW * 0.0105), [Drawing.FontStyle]::Regular, $px)),
+            (New-Object Drawing.Font('Segoe UI',          [float]($visW * 0.0080), [Drawing.FontStyle]::Regular, $px))
+        )
+        $fmt = [Drawing.StringFormat]::GenericTypographic   # tight measuring, no extra GDI+ padding
+
+        # Fit each line within the maximum width (shorten with an ellipsis), then measure it
+        $items = for ($i = 0; $i -lt $Lines.Count; $i++) {
+            $font = $fonts[[Math]::Min($i, 1)]
+            $text = $Lines[$i]
+            while ($text.Length -gt 4 -and $g.MeasureString($text, $font, [int]::MaxValue, $fmt).Width -gt $maxTextW) {
+                $text = $text.Substring(0, $text.Length - 2).TrimEnd() + [char]0x2026
+            }
+            $size = $g.MeasureString($text, $font, [int]::MaxValue, $fmt)
+            [pscustomobject]@{ Text = $text; Font = $font; W = $size.Width; H = $font.GetHeight($g) }
+        }
+
+        $pad   = $fonts[0].Size * 0.6
+        $gap   = $fonts[0].Size * 0.15
+        $textW = ($items | Measure-Object W -Maximum).Maximum
+        $textH = ($items | Measure-Object H -Sum).Sum + $gap * ($items.Count - 1)
+        $boxW  = $textW + 2 * $pad
+        $boxH  = $textH + 2 * $pad
+        $boxX  = $right - $boxW
+        $boxY  = $bottom - $boxH
+
+        # Rounded semi-transparent band
+        $r    = $pad
+        $shape = New-Object Drawing.Drawing2D.GraphicsPath
+        $shape.AddArc($boxX, $boxY, 2 * $r, 2 * $r, 180, 90)
+        $shape.AddArc($boxX + $boxW - 2 * $r, $boxY, 2 * $r, 2 * $r, 270, 90)
+        $shape.AddArc($boxX + $boxW - 2 * $r, $boxY + $boxH - 2 * $r, 2 * $r, 2 * $r, 0, 90)
+        $shape.AddArc($boxX, $boxY + $boxH - 2 * $r, 2 * $r, 2 * $r, 90, 90)
+        $shape.CloseFigure()
+        $band = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(140, 0, 0, 0))
+        $g.FillPath($band, $shape)
+
+        # Text, right-aligned within the band; the credit line slightly dimmer
+        $y = $boxY + $pad
+        for ($i = 0; $i -lt $items.Count; $i++) {
+            $alpha = if ($i -eq 0) { 255 } else { 215 }
+            $brush = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb($alpha, 255, 255, 255))
+            $g.DrawString($items[$i].Text, $items[$i].Font, $brush, [float]($right - $pad - $items[$i].W), [float]$y, $fmt)
+            $brush.Dispose()
+            $y += $items[$i].H + $gap
+        }
+
+        # Save as JPEG via a temp file, so a failed save never leaves a half-written image behind
+        $codec = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
+        $enc   = New-Object Drawing.Imaging.EncoderParameters 1
+        $enc.Param[0] = New-Object Drawing.Imaging.EncoderParameter ([Drawing.Imaging.Encoder]::Quality, [long]$Quality)
+        $img.Save("$Path.caption", $codec, $enc)
+    } finally {
+        foreach ($d in @($g, $band, $shape) + $fonts) { if ($d) { $d.Dispose() } }
+        $img.Dispose(); $stream.Dispose()
+    }
+    Move-Item -Path "$Path.caption" -Destination $Path -Force
+}

@@ -87,6 +87,15 @@ try {
 
     Invoke-WebRequest -Uri $imageUrl -OutFile $tempPath -UseBasicParsing
     if ((Get-Item $tempPath).Length -lt 10KB) { throw "Downloaded file is suspiciously small: $tempPath" }
+    if ($config.Caption -ne $false) {
+        # A failing caption must not cost the new wallpaper: fall back to the plain image
+        try {
+            Add-PhotoCaption -Path $tempPath -Lines (Get-PhotoCaption -Photo $photo)
+        } catch {
+            Write-Log "Could not add caption: $($_.Exception.Message)" -Level WARN
+            Remove-Item "$tempPath.caption" -Force -ErrorAction SilentlyContinue
+        }
+    }
     Move-Item -Path $tempPath -Destination $imagePath -Force
 
     # 3. Unsplash API guidelines: report the download via download_location

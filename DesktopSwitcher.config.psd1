@@ -24,6 +24,9 @@
     # JPEG quality 1-100
     Quality     = 85
 
+    # Print location/description + "Photo by ... on Unsplash" bottom-right on the image
+    Caption     = $true
+
     # Number of downloaded wallpapers to keep in .\wallpapers (current one is always kept)
     KeepCount   = 20
 }
