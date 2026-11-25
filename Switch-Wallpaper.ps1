@@ -67,11 +67,11 @@ try {
     $sourceId = $source.Value
     if ($source.Kind -eq 'topics') {
         # /photos/random wants topic IDs; /topics/{id_or_slug} resolves a slug
-        $sourceId = (Invoke-RestMethod -Method Get -Uri "https://api.unsplash.com/topics/$([uri]::EscapeDataString($source.Value))" -Headers $headers).id
+        $sourceId = (Invoke-UnsplashApi -Uri "https://api.unsplash.com/topics/$([uri]::EscapeDataString($source.Value))" -Headers $headers).id
     }
     Write-Log "Source: $($source.Kind) '$($source.Value)' ($sourceId)"
 
-    $photo = Invoke-RestMethod -Method Get -Uri 'https://api.unsplash.com/photos/random' -Headers $headers -Body @{
+    $photo = Invoke-UnsplashApi -Uri 'https://api.unsplash.com/photos/random' -Headers $headers -Body @{
         ($source.Kind) = $sourceId
         orientation    = $config.Orientation
         content_filter = 'high'
@@ -91,7 +91,7 @@ try {
 
     # 3. Unsplash API guidelines: report the download via download_location
     try {
-        Invoke-RestMethod -Method Get -Uri $photo.links.download_location -Headers $headers | Out-Null
+        Invoke-UnsplashApi -Uri $photo.links.download_location -Headers $headers | Out-Null
     } catch {
         Write-Log "Could not report download to Unsplash: $($_.Exception.Message)" -Level WARN
     }

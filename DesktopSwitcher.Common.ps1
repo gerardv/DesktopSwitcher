@@ -50,3 +50,20 @@ function Get-UnsplashHeaders {
         'Accept-Version' = 'v1'
     }
 }
+
+function Invoke-UnsplashApi {
+    # GET an Unsplash API endpoint and return the parsed JSON.
+    # Not Invoke-RestMethod: Unsplash sends 'application/json' without a charset, and Windows
+    # PowerShell 5.1 then decodes the body as ISO-8859-1 (an o-acute shows up as 'A-tilde + superscript 3'). Decoding the raw
+    # bytes as UTF-8 ourselves avoids that.
+    param(
+        [Parameter(Mandatory)][string]$Uri,
+        [Parameter(Mandatory)][hashtable]$Headers,
+        [hashtable]$Body
+    )
+    $params = @{ Method = 'Get'; Uri = $Uri; Headers = $Headers; UseBasicParsing = $true }
+    if ($Body) { $params.Body = $Body }
+    $response = Invoke-WebRequest @params
+    $result   = [Text.Encoding]::UTF8.GetString($response.RawContentStream.ToArray()) | ConvertFrom-Json
+    $result   # via a variable, so a JSON array is enumerated (5.1's ConvertFrom-Json emits it as one object)
+}

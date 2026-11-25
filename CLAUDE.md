@@ -39,6 +39,11 @@ well-formed key = probably the Secret Key was filled in. API guidelines: call
 `links.download_location` per used photo; attribution goes into the `.json` next to each image.
 3 calls per run → hourly is far below the 50 req/h demo limit.
 
+**All API calls go through `Invoke-UnsplashApi` (Common), never `Invoke-RestMethod`.** Unsplash
+sends `application/json` without a charset; 5.1 then decodes it as ISO-8859-1, so `Gjógv` landed in
+the `.json` as `GjÃ³gv` (fixed 2026-11-25). The helper decodes the raw bytes as UTF-8. Image downloads
+(`-OutFile`) are binary and unaffected. Keep `.ps1` files ASCII-only — 5.1 reads BOM-less scripts as ANSI.
+
 ## Files & secrets
 
 - `DesktopSwitcher.local.ps1` (gitignored) holds `$UnsplashAccessKey`. Never print it; check it

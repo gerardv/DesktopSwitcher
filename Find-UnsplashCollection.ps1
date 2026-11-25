@@ -42,7 +42,7 @@ switch ($PSCmdlet.ParameterSetName) {
     'Topics' {
         $page = 1
         $all  = do {
-            $batch = @(Invoke-RestMethod -Uri 'https://api.unsplash.com/topics' -Headers $headers -Body @{ per_page = 30; page = $page })
+            $batch = @(Invoke-UnsplashApi -Uri 'https://api.unsplash.com/topics' -Headers $headers -Body @{ per_page = 30; page = $page })
             $batch
             $page++
         } while ($batch.Count -eq 30 -and $page -le 10)
@@ -52,10 +52,10 @@ switch ($PSCmdlet.ParameterSetName) {
     }
     'Id' {
         if ($Id -match '/collections/([^/?#]+)') { $Id = $Matches[1] }
-        Format-Collection (Invoke-RestMethod -Uri "https://api.unsplash.com/collections/$Id" -Headers $headers)
+        Format-Collection (Invoke-UnsplashApi -Uri "https://api.unsplash.com/collections/$Id" -Headers $headers)
     }
     'Search' {
-        $result = Invoke-RestMethod -Uri 'https://api.unsplash.com/search/collections' -Headers $headers -Body @{
+        $result = Invoke-UnsplashApi -Uri 'https://api.unsplash.com/search/collections' -Headers $headers -Body @{
             query    = $Query
             per_page = $Count
         }
