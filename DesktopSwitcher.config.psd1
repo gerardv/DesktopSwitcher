@@ -5,9 +5,10 @@
     # Unsplash topic slugs (curated by Unsplash). List them with:
     #   .\Find-UnsplashCollection.ps1 -Topics
     Topics      = @(
-        'wallpapers'
         'nature'
         'architecture-interior'
+        'travel'
+        'animals'
     )
 
     # Unsplash collection IDs (not names). Find IDs with:

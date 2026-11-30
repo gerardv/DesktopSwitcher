@@ -31,7 +31,14 @@ only the tasks, not these values (user's choice, 2026-11-17).
 random source, then a random photo from it — every source weighs equally regardless of size.
 `/photos/random` wants topic **IDs**, so the slug is resolved via `/topics/{slug}` each run.
 Collections need IDs too (names don't work) — `Find-UnsplashCollection.ps1 -Query`/`-Id`/`-Topics`.
-Avoid `illustration-*` topics (drawings, not photos).
+Avoid `illustration-*` topics (drawings, not photos). The user wants only nature and architecture
+photos, so the sources are `nature`, `architecture-interior`, `travel` and `animals` (2026-11-30).
+`wallpapers` was dropped: it is about the intended use, not the subject, and kept serving patterns
+and abstract renders. `3d-renders`, `textures-patterns`, `patterns` and `experimental` are the same kind of
+material. Topics are community-submitted, so even `nature` occasionally serves an abstract painting.
+A keyword filter (request `count=10` and skip photos whose `alt_description`/`description` matches
+"abstract", "pattern" and similar words, at no extra API cost) was proposed and deferred: add it
+only if unwanted images keep turning up.
 
 **Unsplash API.** Only the **Access Key** is used (`Authorization: Client-ID …`); the Secret Key is
 for OAuth user flows. Both are 43 chars, so "OAuth error: The access token is invalid" with a
