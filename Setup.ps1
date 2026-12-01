@@ -1,19 +1,26 @@
 <#
 .SYNOPSIS
     Guided setup: picks the photo source (optionally walks you through getting an Unsplash key),
-    then installs the scheduled tasks with administrator rights and shows the first download.
+    then installs the scheduled task(s) and shows the first download.
 
 .DESCRIPTION
     Start it via Setup.cmd (double-click): that unblocks the downloaded files first and works
     whatever the PowerShell execution policy is. Runs as the normal user on purpose: that user's
     account is passed to the installer as -UserId, also when the admin prompt uses another account.
 
+    Administrators get machine mode (UAC prompt; also sets the sign-in screen before logon), other
+    users get user mode (no admin rights needed). See Install-DesktopSwitcher.ps1.
+
 .PARAMETER SkipUnsplash
     Don't offer the Unsplash setup; use Wikimedia Commons (no account needed).
+
+.PARAMETER UserOnly
+    Install in user mode even for an administrator.
 #>
 [CmdletBinding()]
 param(
-    [switch]$SkipUnsplash
+    [switch]$SkipUnsplash,
+    [switch]$UserOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -100,24 +107,42 @@ if ($key) {
     }
 }
 
-# --- 2. Scheduled tasks (needs admin) ---------------------------------------------------------
-Write-Host ''
-Write-Host 'Installing the scheduled tasks. Windows now asks for administrator rights...'
-$powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$installer  = Join-Path $PSScriptRoot 'Install-DesktopSwitcher.ps1'
-$arguments  = '-NoProfile -ExecutionPolicy RemoteSigned -File "{0}" -UserId "{1}" -RunNow' -f $installer, $userId
-$logStart   = if (Test-Path $LogFile) { (Get-Item $LogFile).Length } else { 0 }
-try {
-    $process = Start-Process -FilePath $powershell -ArgumentList $arguments -Verb RunAs -Wait -PassThru
-} catch {
-    Write-Host 'The administrator prompt was cancelled; nothing was installed. Run Setup.cmd again to retry.' -ForegroundColor Yellow
-    exit 1
+# --- 2. Scheduled tasks -----------------------------------------------------------------------
+# Administrators get machine mode (also sets the sign-in screen; one UAC click). Everyone else gets
+# user mode, which needs no admin rights at all. Membership via whoami: under UAC the .NET token
+# APIs hide the 'deny only' Administrators group, so an admin would look like a normal user.
+$isAdmin   = [bool]((& "$env:SystemRoot\System32\whoami.exe" /groups /fo csv) -match '"S-1-5-32-544"')
+$installer = Join-Path $PSScriptRoot 'Install-DesktopSwitcher.ps1'
+$logStart  = if (Test-Path $LogFile) { (Get-Item $LogFile).Length } else { 0 }
+$userMode  = $UserOnly -or -not $isAdmin
+
+if (-not $userMode) {
+    Write-Host ''
+    Write-Host 'Installing the scheduled tasks. Windows now asks for administrator rights...'
+    $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $arguments  = '-NoProfile -ExecutionPolicy RemoteSigned -File "{0}" -UserId "{1}" -RunNow' -f $installer, $userId
+    try {
+        $process = Start-Process -FilePath $powershell -ArgumentList $arguments -Verb RunAs -Wait -PassThru
+        if ($process.ExitCode -ne 0) {
+            Write-Host "The installer failed (exit code $($process.ExitCode)). Ask for help, or run Install-DesktopSwitcher.ps1 in an elevated PowerShell to see the error." -ForegroundColor Red
+            exit 1
+        }
+        Write-Host "Installed for $userId (machine mode)." -ForegroundColor Green
+    } catch {
+        Write-Host 'The administrator prompt was cancelled.' -ForegroundColor Yellow
+        if (-not (Read-YesNo 'Install without administrator rights instead? (the sign-in screen before logon then stays as it is)')) {
+            Write-Host 'Nothing was installed. Run Setup.cmd again to retry.'
+            exit 1
+        }
+        $userMode = $true
+    }
 }
-if ($process.ExitCode -ne 0) {
-    Write-Host "The installer failed (exit code $($process.ExitCode)). Ask for help, or run Install-DesktopSwitcher.ps1 in an elevated PowerShell to see the error." -ForegroundColor Red
-    exit 1
+if ($userMode) {
+    Write-Host ''
+    Write-Host 'Installing the scheduled task for your account (no administrator rights needed)...'
+    & $installer -UserOnly -RunNow
+    Write-Host "Installed for $userId (user mode)." -ForegroundColor Green
 }
-Write-Host "Installed for $userId." -ForegroundColor Green
 
 # --- 3. Follow the first download in the log ------------------------------------------------
 Write-Host ''
@@ -137,7 +162,8 @@ while (-not $done -and (Get-Date) -lt $deadline) {
     } finally { $stream.Dispose() }
     foreach ($line in @($new -split '\r?\n' | Where-Object { $_ })) {
         Write-Host "  $line"
-        if ($line -match 'PersonalizationCSP set to|\[ERROR\]|Rate limited') { $done = $true }
+        # 'Desktop wallpaper applied' comes from Set-UserWallpaper.ps1 in both modes
+        if ($line -match 'Desktop wallpaper applied|\[ERROR\]|Rate limited|Could not start') { $done = $true }
     }
 }
 Write-Host ''
@@ -146,4 +172,8 @@ if ($done) {
 } else {
     Write-Host "No download seen yet. It may still be running; see $LogFile" -ForegroundColor Yellow
 }
-Write-Host 'To remove: run Install-DesktopSwitcher.ps1 -Uninstall in an elevated PowerShell.'
+if ($userMode) {
+    Write-Host 'To remove: run Install-DesktopSwitcher.ps1 -Uninstall in PowerShell (no admin needed).'
+} else {
+    Write-Host 'To remove: run Install-DesktopSwitcher.ps1 -Uninstall in an elevated PowerShell.'
+}

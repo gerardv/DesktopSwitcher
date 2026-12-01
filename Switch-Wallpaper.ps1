@@ -4,15 +4,23 @@
     through the PersonalizationCSP registry values (HKLM).
 
 .DESCRIPTION
-    Runs as SYSTEM from the scheduled task \DesktopSwitcher\Download (hourly by default).
+    Machine mode: runs as SYSTEM from the scheduled task \DesktopSwitcher\Download (hourly by default).
     Afterwards it starts \DesktopSwitcher\Apply, which runs in the logged-on user's session and
     refreshes the desktop and lock screen immediately (SYSTEM runs in Session 0 and cannot).
 
+    User mode: whenever it runs as a normal user (the \DesktopSwitcher\Switch-<user> task, or by
+    hand): applies the image itself via Set-UserWallpaper.ps1, and only touches the
+    PersonalizationCSP to keep values left by a machine-mode install in step.
+
+.PARAMETER UserOnly
+    Force user mode, even when running as SYSTEM. Implied for any other account.
+
 .PARAMETER NoApply
-    Do not start the per-user Apply task afterwards.
+    Do not apply the image to the user session afterwards.
 #>
 [CmdletBinding()]
 param(
+    [switch]$UserOnly,
     [switch]$NoApply
 )
 
@@ -52,6 +60,9 @@ function Remove-OldWallpapers {
 }
 
 try {
+    # The mode follows WHO runs this, not how it was installed: a manual run has no task arguments.
+    # SYSTEM (the Download task) = machine mode; any user (manual, or the user-mode task) = user mode.
+    $machineMode = [Security.Principal.WindowsIdentity]::GetCurrent().IsSystem -and -not $UserOnly
     $config   = Get-DesktopSwitcherConfig
     $provider = Get-PhotoProvider -Config $config
 
@@ -94,15 +105,30 @@ try {
     $info.downloadedAt = (Get-Date).ToString('o')
     $info | ConvertTo-Json | Set-Content -Path (Join-Path $WallpaperDir "$baseName.json") -Encoding UTF8
 
-    # 4. Point the PersonalizationCSP at the new image
-    Set-PersonalizationCsp -ImagePath $imagePath
-    Write-Log "PersonalizationCSP set to $imagePath"
+    # 4. Machine mode: point the PersonalizationCSP at the new image (HKLM, normally needs admin)
+    if ($machineMode) {
+        Set-PersonalizationCsp -ImagePath $imagePath
+        Write-Log "PersonalizationCSP set to $imagePath"
+    } elseif ((Get-ItemProperty -Path $CspKey -ErrorAction SilentlyContinue).DesktopImagePath) {
+        # Values left by a machine-mode install win at every logon/policy refresh: keep them on this
+        # image where allowed (some managed PCs grant Users write access to this key)
+        try {
+            Set-PersonalizationCsp -ImagePath $imagePath
+            Write-Log "PersonalizationCSP (left by machine mode) updated to $imagePath"
+        } catch {
+            Write-Log "PersonalizationCSP values from machine mode can't be updated without admin rights; they bring back an older image at logon. Remove them in an elevated PowerShell: Remove-Item '$CspKey'" -Level WARN
+        }
+    }
 
     # 5. Housekeeping
     Remove-OldWallpapers -KeepCount $config.KeepCount -CurrentPath $imagePath
 
-    # 6. Let the user session pick it up right away
-    if (-not $NoApply) {
+    # 6. Let the user session pick it up right away: directly when running as a user (we ARE the
+    #    user), via the Apply task in machine mode (SYSTEM can't reach the user's session)
+    if (-not $machineMode -and -not $NoApply) {
+        & (Join-Path $PSScriptRoot 'Set-UserWallpaper.ps1') -ImagePath $imagePath
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    } elseif (-not $NoApply) {
         try {
             Start-ScheduledTask -TaskPath $TaskPath -TaskName $ApplyTaskName
             Write-Log "Started task $TaskPath$ApplyTaskName"

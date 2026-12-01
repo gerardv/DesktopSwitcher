@@ -10,12 +10,24 @@ Download or clone this repository to a folder that stays put (e.g. `C:\Tools\Des
 
 1. asks whether you want Unsplash instead of Wikimedia Commons, and if so walks you through creating
    the account and key in your browser (just press Enter to skip);
-2. installs the scheduled tasks; Windows asks for administrator rights;
+2. installs the scheduled task(s): administrators confirm one Windows admin prompt (*machine mode*),
+   everyone else needs no admin rights at all (*user mode*);
 3. shows the first download.
 
-Remove with `.\Install-DesktopSwitcher.ps1 -Uninstall` in an elevated PowerShell.
+Remove with `.\Install-DesktopSwitcher.ps1 -Uninstall` (machine mode: in an elevated PowerShell).
 
 ## How it works
+
+Two install modes; `Setup.cmd` picks machine mode for administrators, user mode for everyone else
+(`Setup.ps1 -UserOnly` forces user mode).
+
+**User mode** (`Install-DesktopSwitcher.ps1 -UserOnly`, no admin rights; also any manual run as yourself): one task,
+`\DesktopSwitcher\Switch-<you>`, runs as you every hour and runs `Switch-Wallpaper.ps1 -UserOnly`:
+download, then set desktop and lock screen directly. The sign-in screen shown *before* anyone logs on
+(after a reboot) keeps its old image, and a company lock screen policy may refuse the lock screen
+part (the desktop still changes).
+
+**Machine mode** (default, elevated):
 
 | Scheduled task | Runs as | When | What |
 |---|---|---|---|
@@ -71,8 +83,13 @@ then a random photo from it.
 
 ## Manual install
 
-In an elevated PowerShell: `.\Install-DesktopSwitcher.ps1 -RunNow`
-(if you elevate with a separate admin account: add `-UserId DOMAIN\you`).
+- User mode, in a normal PowerShell: `.\Install-DesktopSwitcher.ps1 -UserOnly -RunNow`
+- Machine mode, in an elevated PowerShell: `.\Install-DesktopSwitcher.ps1 -RunNow`
+  (if you elevate with a separate admin account: add `-UserId DOMAIN\you`)
+
+Don't mix them: once machine mode has set the `PersonalizationCSP` values, they override user mode
+(the installer warns; remove them with `Remove-Item 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\PersonalizationCSP'`
+in an elevated PowerShell). Installing machine mode removes your user-mode task.
 
 ## Files
 

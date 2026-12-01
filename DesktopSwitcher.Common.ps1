@@ -8,6 +8,7 @@ $script:CspKey           = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Pers
 $script:TaskPath         = '\DesktopSwitcher\'
 $script:DownloadTaskName = 'Download'   # runs as SYSTEM: Unsplash download + CSP registry
 $script:ApplyTaskName    = 'Apply'      # runs as the user: immediate desktop + lock screen refresh
+# User mode (no admin): one task per user, 'Switch-<name>', does download + apply (see Get-UserTaskName)
 # Wikimedia requires a descriptive User-Agent with contact info (URL or email); without it all
 # requests from one IP share 10 req/min, with it the client gets 200 req/min. Sent to Unsplash too.
 $script:UserAgent        = 'DesktopSwitcher/1.0 (https://github.com/gerardv/DesktopSwitcher) WindowsPowerShell/{0}' -f $PSVersionTable.PSVersion
@@ -29,6 +30,12 @@ function Write-Log {
     } catch {
         # Logging must never break the actual work
     }
+}
+
+function Get-UserTaskName {
+    # User-mode task name; per user, so two people on one PC don't overwrite each other's task
+    param([Parameter(Mandatory)][string]$UserId)
+    'Switch-' + ($UserId -split '\\')[-1]
 }
 
 function Get-DesktopSwitcherConfig {

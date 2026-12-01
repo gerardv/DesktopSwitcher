@@ -9,7 +9,32 @@ setup: [README.md](README.md). This file holds the *why* and the gotchas.
 Scheduler gives catch-up of missed runs (`-StartWhenAvailable`), network/battery conditions and no
 long-running process. NSSM is unmaintained since 2014.
 
-**Two tasks, because of Session 0 isolation.**
+**Two install modes (2026-12-01).** Colleagues without local admin rights need a way in, so besides
+*machine mode* (below) there is *user mode* (`Install-DesktopSwitcher.ps1 -UserOnly`): one task
+`\DesktopSwitcher\Switch-<user>` (`Get-UserTaskName`) as the user, `Switch-Wallpaper.ps1 -UserOnly` =
+download, no CSP, then `& Set-UserWallpaper.ps1 -ImagePath`. Trade-off: the pre-logon sign-in screen
+keeps its old image, and a company lock screen policy may refuse the WinRT call (desktop still works).
+`Setup.ps1` picks machine mode for Administrators members, user mode otherwise (or `-UserOnly`, or
+after a cancelled UAC prompt). Set-UserWallpaper no longer reads the CSP: without `-ImagePath` it takes
+the newest `.jpg` in `wallpapers\`, identical in both modes.
+- **The mode follows who runs `Switch-Wallpaper.ps1`, not a flag:** SYSTEM = machine mode (CSP +
+  start Apply); any user = user mode (apply directly). A manual run carries no task arguments, so a
+  flag-based mode made a manual run in user mode write the CSP and fail on the missing Apply task
+  (2026-12-01). `-UserOnly` remains, only to force user mode under SYSTEM.
+- **Don't mix modes:** leftover CSP values (`-Uninstall` keeps them, user's choice 2026-11-17) override
+  user mode at every logon/policy refresh. A user-mode run therefore *updates* existing CSP values when
+  it may (else WARN), and never creates them; `-UserOnly` install warns. Machine-mode install removes
+  the user's `Switch-<user>` task (else two downloads per hour).
+- **On the user's own laptop `BUILTIN\Users` has an explicit `WriteKey` on the PersonalizationCSP key**
+  (not inherited, owner SYSTEM: set by device management, not by us). So there a non-elevated user can
+  write and remove the values; don't assume that on colleagues' PCs. The user switched to user mode and
+  had the leftover values removed (2026-12-01).
+- **Non-elevated `-Uninstall` removes only `Switch-<user>`**, not `Apply`, although the user can see
+  it — that would leave a machine-mode install half-working.
+- Verified 2026-12-01: a non-elevated user *can* register, start and remove a task for itself in the
+  `\DesktopSwitcher\` folder (folder creation included).
+
+**Machine mode: two tasks, because of Session 0 isolation.**
 - `\DesktopSwitcher\Download` runs as **SYSTEM**: HKLM `PersonalizationCSP` needs admin.
 - `\DesktopSwitcher\Apply` runs as the **interactive user**: SYSTEM lives in Session 0 and cannot
   change the user's desktop. The CSP alone only takes effect at next logon / policy refresh.
@@ -115,7 +140,12 @@ the `.json` as `GjÃ³gv` (fixed 2026-11-25). The helper decodes the raw bytes a
   otherwise verify via the log.
 - **Colleagues install via `Setup.cmd`** → `Setup.ps1` (non-elevated, 5.1): optional guided Unsplash key
   (opens the pages, reads the key masked, validates it with one call: 401 = probably the Secret Key),
-  then `Start-Process -Verb RunAs` on the installer with *their* `-UserId -RunNow`, then tails the log.
+  then the installer — machine mode via `Start-Process -Verb RunAs` with *their* `-UserId -RunNow`, user
+  mode in-process with `-UserOnly -RunNow` — then tails the log until `Desktop wallpaper applied`
+  (logged by Set-UserWallpaper in both modes).
+- **Admin detection: `whoami /groups /fo csv` contains `"S-1-5-32-544"`** (language-independent SID).
+  Under UAC, `WindowsIdentity.Groups` and `IsInRole` both omit the *deny-only* Administrators group, so
+  an admin looks like a normal user (verified on this machine).
   The `.cmd` runs `Unblock-File` first: a ZIP download carries Mark of the Web, and `RemoteSigned`
   (also the tasks' policy) refuses such files.
 - **Installing needs elevation, and `!` runs bash.** Hand the user:

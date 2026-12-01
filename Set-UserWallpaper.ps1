@@ -1,15 +1,21 @@
 <#
 .SYNOPSIS
-    Applies the wallpaper from the PersonalizationCSP registry values to the current user's
-    desktop and lock screen immediately.
+    Applies the current wallpaper to the current user's desktop and lock screen immediately.
 
 .DESCRIPTION
-    Runs as the logged-on user from the scheduled task \DesktopSwitcher\Apply (at logon, and
-    started by the Download task after each switch). Must run in Windows PowerShell 5.1:
+    Machine mode: runs as the logged-on user from the scheduled task \DesktopSwitcher\Apply (at
+    logon, and started by the Download task after each switch). User mode: called by
+    Switch-Wallpaper.ps1 -UserOnly with -ImagePath. Must run in Windows PowerShell 5.1:
     PowerShell 7 cannot load the WinRT LockScreen API.
+
+.PARAMETER ImagePath
+    The image to apply. Default: the newest .jpg in wallpapers\ (file names start with a timestamp),
+    which is also what the PersonalizationCSP points at in machine mode.
 #>
 [CmdletBinding()]
-param()
+param(
+    [string]$ImagePath
+)
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'DesktopSwitcher.Common.ps1')
@@ -59,9 +65,12 @@ function Set-LockScreenImage {
 }
 
 try {
-    $csp = Get-ItemProperty -Path $CspKey -ErrorAction SilentlyContinue
-    $imagePath = $csp.DesktopImagePath
-    if (-not $imagePath) { Write-Log 'No DesktopImagePath in PersonalizationCSP yet, nothing to apply.' -Level WARN; exit 0 }
+    $imagePath = $ImagePath
+    if (-not $imagePath) {
+        $imagePath = Get-ChildItem -Path $WallpaperDir -Filter '*.jpg' -ErrorAction SilentlyContinue |
+            Sort-Object Name -Descending | Select-Object -First 1 -ExpandProperty FullName
+    }
+    if (-not $imagePath) { Write-Log "No wallpaper in $WallpaperDir yet, nothing to apply." -Level WARN; exit 0 }
     if (-not (Test-Path $imagePath)) { throw "Wallpaper file not found: $imagePath" }
 
     Set-DesktopWallpaper -ImagePath $imagePath
@@ -71,7 +80,8 @@ try {
         Set-LockScreenImage -ImagePath $imagePath
         Write-Log 'Lock screen image applied.'
     } catch {
-        # When the CSP lock screen policy is active, Windows may refuse the per-user call; the CSP still applies
+        # Windows may refuse the per-user call when a lock screen policy is active (the CSP in machine
+        # mode, or a company policy); the desktop is set regardless
         Write-Log "Lock screen not applied per-user: $($_.Exception.Message)" -Level WARN
     }
 } catch {
