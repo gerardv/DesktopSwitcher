@@ -87,10 +87,12 @@ try {
 
     Invoke-WebRequest -Uri $imageUrl -OutFile $tempPath -UseBasicParsing
     if ((Get-Item $tempPath).Length -lt 10KB) { throw "Downloaded file is suspiciously small: $tempPath" }
-    if ($config.Caption -ne $false) {
+    $caption = @(Get-PhotoCaption -Photo $photo)
+    Write-Log "Caption: $($caption -join ' | ')"
+    if ($config.Caption -ne $false -and $caption.Count) {
         # A failing caption must not cost the new wallpaper: fall back to the plain image
         try {
-            Add-PhotoCaption -Path $tempPath -Lines (Get-PhotoCaption -Photo $photo)
+            Add-PhotoCaption -Path $tempPath -Lines $caption
         } catch {
             Write-Log "Could not add caption: $($_.Exception.Message)" -Level WARN
             Remove-Item "$tempPath.caption" -Force -ErrorAction SilentlyContinue
@@ -110,7 +112,8 @@ try {
         id           = $photo.id
         source       = "$($source.Kind)/$($source.Value)"
         description  = if ($photo.description) { $photo.description } else { $photo.alt_description }
-        photographer = $photo.user.name
+        caption      = Get-PhotoTitle -Photo $photo
+        photographer = if ($photo.user.name) { $photo.user.name } else { $photo.user.username }
         profile      = $photo.user.links.html
         photo        = $photo.links.html
         downloadedAt = (Get-Date).ToString('o')

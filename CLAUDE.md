@@ -60,6 +60,10 @@ the `.json` as `GjÃ³gv` (fixed 2026-11-25). The helper decodes the raw bytes a
 - Text: `location.name`, but `city, country` when the name contains a digit (it's sometimes a street
   address), else `alt_description`; line 2 is the Unsplash attribution format. Not `description` —
   that is the photographer's free text, often a paragraph with URLs.
+- Any photo field can be null (seen: no location, alt text or description at all). Title falls back
+  location → `city, country` → `alt_description` → first line of `description` (≤ 80 chars, no URL),
+  else only the credit line; credit falls back to `user.username`. The title is logged and stored as
+  `caption` in the `.json`.
 - A caption failure logs WARN and keeps the plain image. GDI+ does no font fallback, so CJK place
   names would show as boxes (none seen yet).
 
@@ -86,4 +90,7 @@ the `.json` as `GjÃ³gv` (fixed 2026-11-25). The helper decodes the raw bytes a
   (`<repo>` = absolute repo path with forward slashes; add `'-UserId','DOMAIN\user'` if elevating with a separate admin account, else
   Apply binds to the admin).
 - The Apply task launches via `conhost.exe --headless` so no console window flashes every hour.
+- **5.1: `.Count` of a lone `[pscustomobject]` is `$null`** (fixed in pwsh 6.1, so pwsh tests miss
+  it). A one-line caption drew an empty band without any error (2026-12-01). Wrap loop/pipeline
+  results in `@(…)` before using `.Count` or a `for` over them.
 - `foreach (…) { … } | Format-List` is a parse error — wrap the statement in `$( … )`.

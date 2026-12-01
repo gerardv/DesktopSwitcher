@@ -33,7 +33,8 @@ Both tasks use Windows PowerShell 5.1 (`powershell.exe`): the lock screen API is
    into `$UnsplashAccessKey` (the file is gitignored).
 2. Pick sources in `DesktopSwitcher.config.psd1`: topic slugs in `Topics`, collection IDs in `Collections`.
    Each run picks one random source, then a random photo from it. By default the image gets a
-   caption bottom-right (place + "Photo by … on Unsplash"); turn it off with `Caption = $false`.
+   caption bottom-right (place or short description when Unsplash has one, + "Photo by … on Unsplash");
+   turn it off with `Caption = $false`.
    ```powershell
    .\Find-UnsplashCollection.ps1 -Topics
    .\Find-UnsplashCollection.ps1 -Query '4k wallpapers'

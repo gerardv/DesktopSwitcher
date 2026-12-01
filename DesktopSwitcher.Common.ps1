@@ -68,22 +68,35 @@ function Invoke-UnsplashApi {
     $result   # via a variable, so a JSON array is enumerated (5.1's ConvertFrom-Json emits it as one object)
 }
 
-function Get-PhotoCaption {
-    # Caption lines for a photo: what/where (location, else the short alt text), then the
-    # attribution in the format the Unsplash API guidelines ask for.
+function Get-PhotoTitle {
+    # What/where for a photo, or $null. Every field can be null/missing on Unsplash, so fall back:
+    # location.name -> city, country -> alt_description -> description (only when short and plain).
     param([Parameter(Mandatory)]$Photo)
     $loc   = $Photo.location
-    $title = $loc.name
+    $title = "$($loc.name)".Trim()
     # location.name is free text, sometimes a full street address ('7 Eysturi a Veg, Gjogv 476, ...');
-    # then prefer the structured city/country when present
-    $place = @($loc.city, $loc.country) | Where-Object { $_ }
-    if ($title -match '\d' -and $place) { $title = $place -join ', ' }
-    if (-not $title) { $title = $Photo.alt_description }
-    if ($title) {
-        $title = ($title -replace '\s+', ' ').Trim()
-        $title = $title.Substring(0, 1).ToUpper() + $title.Substring(1)
+    # then prefer the structured city/country when present. Also used when the name is missing.
+    $place = @(@($loc.city, $loc.country) | Where-Object { "$_".Trim() } | ForEach-Object { "$_".Trim() })
+    if ((-not $title -or $title -match '\d') -and $place.Count) { $title = $place -join ', ' }
+    if (-not $title) { $title = "$($Photo.alt_description)".Trim() }
+    if (-not $title) {
+        # description is the photographer's free text: use only its first line, if short and URL-free
+        $first = ("$($Photo.description)" -split '\r?\n' | Where-Object { $_.Trim() } | Select-Object -First 1)
+        if ($first -and $first.Trim().Length -le 80 -and $first -notmatch 'https?://|www\.|@') { $title = $first }
     }
-    @($title, "Photo by $($Photo.user.name) on Unsplash") | Where-Object { $_ }
+    if (-not $title) { return $null }
+    $title = ($title -replace '\s+', ' ').Trim()
+    $title.Substring(0, 1).ToUpper() + $title.Substring(1)
+}
+
+function Get-PhotoCaption {
+    # Caption lines for a photo: the title (if any), then the attribution in the format the
+    # Unsplash API guidelines ask for. One line comes out as a bare string: callers wrap in @().
+    param([Parameter(Mandatory)]$Photo)
+    $by = "$($Photo.user.name)".Trim()
+    if (-not $by) { $by = "$($Photo.user.username)".Trim() }
+    $credit = if ($by) { "Photo by $by on Unsplash" } else { 'Photo on Unsplash' }
+    @((Get-PhotoTitle -Photo $Photo), $credit) | Where-Object { $_ }
 }
 
 function Add-PhotoCaption {
@@ -126,8 +139,10 @@ function Add-PhotoCaption {
         )
         $fmt = [Drawing.StringFormat]::GenericTypographic   # tight measuring, no extra GDI+ padding
 
-        # Fit each line within the maximum width (shorten with an ellipsis), then measure it
-        $items = for ($i = 0; $i -lt $Lines.Count; $i++) {
+        # Fit each line within the maximum width (shorten with an ellipsis), then measure it.
+        # @(...) is essential: with one line the loop yields a bare PSCustomObject, whose .Count is
+        # $null in 5.1 -> the drawing loop below ran zero times and left an empty band.
+        $items = @(for ($i = 0; $i -lt $Lines.Count; $i++) {
             $font = $fonts[[Math]::Min($i, 1)]
             $text = $Lines[$i]
             while ($text.Length -gt 4 -and $g.MeasureString($text, $font, [int]::MaxValue, $fmt).Width -gt $maxTextW) {
@@ -135,7 +150,7 @@ function Add-PhotoCaption {
             }
             $size = $g.MeasureString($text, $font, [int]::MaxValue, $fmt)
             [pscustomobject]@{ Text = $text; Font = $font; W = $size.Width; H = $font.GetHeight($g) }
-        }
+        })
 
         $pad   = $fonts[0].Size * 0.6
         $gap   = $fonts[0].Size * 0.15
