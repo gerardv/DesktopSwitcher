@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Downloads a random wallpaper from Unsplash and sets it as desktop and lock screen image
+    Downloads a random wallpaper (Unsplash or Wikimedia Commons, see Provider in the config) and sets it as desktop and lock screen image
     through the PersonalizationCSP registry values (HKLM).
 
 .DESCRIPTION
@@ -52,42 +52,22 @@ function Remove-OldWallpapers {
 }
 
 try {
-    $config  = Get-DesktopSwitcherConfig
-    $headers = Get-UnsplashHeaders
+    $config   = Get-DesktopSwitcherConfig
+    $provider = Get-PhotoProvider -Config $config
 
-    $sources = New-Object System.Collections.Generic.List[object]
-    foreach ($t in @($config.Topics))      { if ($t) { $sources.Add([pscustomobject]@{ Kind = 'topics';      Value = "$t" }) } }
-    foreach ($c in @($config.Collections)) { if ($c) { $sources.Add([pscustomobject]@{ Kind = 'collections'; Value = "$c" }) } }
-    if ($sources.Count -eq 0) {
-        throw 'No Topics or Collections in DesktopSwitcher.config.psd1 - use Find-UnsplashCollection.ps1 to look them up.'
-    }
+    # 1. Pick a photo. Both providers return the same object: Id, ImageUrl, Title, Caption (lines),
+    #    ReportUrl/ReportHeaders (Unsplash download tracking) and Info (attribution for the .json).
+    $photo = if ($provider -eq 'Unsplash') { Get-UnsplashPhoto -Config $config } else { Get-CommonsPhoto -Config $config }
 
-    # 1. Pick one random source, then a random photo from it
-    $source   = $sources | Get-Random
-    $sourceId = $source.Value
-    if ($source.Kind -eq 'topics') {
-        # /photos/random wants topic IDs; /topics/{id_or_slug} resolves a slug
-        $sourceId = (Invoke-UnsplashApi -Uri "https://api.unsplash.com/topics/$([uri]::EscapeDataString($source.Value))" -Headers $headers).id
-    }
-    Write-Log "Source: $($source.Kind) '$($source.Value)' ($sourceId)"
-
-    $photo = Invoke-UnsplashApi -Uri 'https://api.unsplash.com/photos/random' -Headers $headers -Body @{
-        ($source.Kind) = $sourceId
-        orientation    = $config.Orientation
-        content_filter = 'high'
-    }
-    Write-Log "Picked photo $($photo.id) by $($photo.user.name) ($($photo.links.html))"
-
-    # 2. Download it (urls.raw accepts imgix parameters for size/quality; fit=max never upscales)
+    # 2. Download it
     if (-not (Test-Path $WallpaperDir)) { New-Item -ItemType Directory -Path $WallpaperDir -Force | Out-Null }
-    $baseName  = '{0:yyyyMMdd-HHmmss}_{1}' -f (Get-Date), $photo.id
+    $baseName  = '{0:yyyyMMdd-HHmmss}_{1}' -f (Get-Date), $photo.Id
     $imagePath = Join-Path $WallpaperDir "$baseName.jpg"
     $tempPath  = "$imagePath.tmp"
-    $imageUrl  = '{0}&w={1}&q={2}&fm=jpg&fit=max' -f $photo.urls.raw, $config.Width, $config.Quality
 
-    Invoke-WebRequest -Uri $imageUrl -OutFile $tempPath -UseBasicParsing
+    Invoke-WebRequest -Uri $photo.ImageUrl -OutFile $tempPath -UserAgent $UserAgent -UseBasicParsing
     if ((Get-Item $tempPath).Length -lt 10KB) { throw "Downloaded file is suspiciously small: $tempPath" }
-    $caption = @(Get-PhotoCaption -Photo $photo)
+    $caption = @($photo.Caption)
     Write-Log "Caption: $($caption -join ' | ')"
     if ($config.Caption -ne $false -and $caption.Count) {
         # A failing caption must not cost the new wallpaper: fall back to the plain image
@@ -100,24 +80,19 @@ try {
     }
     Move-Item -Path $tempPath -Destination $imagePath -Force
 
-    # 3. Unsplash API guidelines: report the download via download_location
-    try {
-        Invoke-UnsplashApi -Uri $photo.links.download_location -Headers $headers | Out-Null
-    } catch {
-        Write-Log "Could not report download to Unsplash: $($_.Exception.Message)" -Level WARN
+    # 3. Report the download where the provider asks for it (Unsplash API guidelines)
+    if ($photo.ReportUrl) {
+        try {
+            Invoke-JsonApi -Uri $photo.ReportUrl -Headers $photo.ReportHeaders | Out-Null
+        } catch {
+            Write-Log "Could not report download: $($_.Exception.Message)" -Level WARN
+        }
     }
 
     # Attribution next to the image
-    [ordered]@{
-        id           = $photo.id
-        source       = "$($source.Kind)/$($source.Value)"
-        description  = if ($photo.description) { $photo.description } else { $photo.alt_description }
-        caption      = Get-PhotoTitle -Photo $photo
-        photographer = if ($photo.user.name) { $photo.user.name } else { $photo.user.username }
-        profile      = $photo.user.links.html
-        photo        = $photo.links.html
-        downloadedAt = (Get-Date).ToString('o')
-    } | ConvertTo-Json | Set-Content -Path (Join-Path $WallpaperDir "$baseName.json") -Encoding UTF8
+    $info = $photo.Info
+    $info.downloadedAt = (Get-Date).ToString('o')
+    $info | ConvertTo-Json | Set-Content -Path (Join-Path $WallpaperDir "$baseName.json") -Encoding UTF8
 
     # 4. Point the PersonalizationCSP at the new image
     Set-PersonalizationCsp -ImagePath $imagePath
@@ -136,6 +111,14 @@ try {
         }
     }
 } catch {
+    $status = $null
+    if ($_.Exception.Response) { $status = [int]$_.Exception.Response.StatusCode }
+    if ($status -eq 429) {
+        # Rate limited: not an error worth alarming about, the next run simply tries again
+        Write-Log "Rate limited by the photo provider (HTTP 429) - keeping the current wallpaper" -Level WARN
+        if ($tempPath -and (Test-Path $tempPath)) { Remove-Item $tempPath -Force -ErrorAction SilentlyContinue }
+        exit 0
+    }
     Write-Log $_.Exception.Message -Level ERROR
     if ($tempPath -and (Test-Path $tempPath)) { Remove-Item $tempPath -Force -ErrorAction SilentlyContinue }
     exit 1

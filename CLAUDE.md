@@ -27,7 +27,31 @@ long-running process. NSSM is unmaintained since 2014.
 happens. Once set, the user can't pick a background in Settings. `-Uninstall` deliberately removes
 only the tasks, not these values (user's choice, 2026-11-17).
 
-**Photo source selection.** Config has `Topics` (slugs) and `Collections` (IDs). Each run picks *one*
+**Two providers, chosen by `Provider` (Auto/Unsplash/Commons).** Colleagues balked at creating an
+Unsplash account + key, and neither can be scripted (no signup/app API; Unsplash wants the
+guideline boxes ticked by hand). So Wikimedia Commons featured pictures (no key) was added, and `Auto`
+uses it whenever `DesktopSwitcher.local.ps1` has no key (2026-12-01). `Get-UnsplashPhoto` and
+`Get-CommonsPhoto` (Common) return the same object (`Id`, `ImageUrl`, `Title`, `Caption`,
+`ReportUrl`/`ReportHeaders`, `Info` for the `.json`), so `Switch-Wallpaper.ps1` is provider-agnostic.
+Bing image of the day / Spotlight were rejected (daily only, undocumented); Picsum has no subject filter.
+
+**Commons.** One API call per run: `generator=search` with `incategory:"Featured pictures of X"`
+(or `deepcat:` for a `'X*'` entry), `filew:>2559 filemime:image/jpeg`, `gsrsort=random`, 20 results,
+then locally keep aspect 1.3–2.4 (no portraits, no panoramas). `iiurlwidth` gives a ready thumbnail URL.
+- Broad categories with `deepcat:` drag in off-topic photos (a clam and a door under *landscapes*,
+  studio geckos under *animals*), hence specific categories with `incategory:`; only `birds*` uses
+  subcategories (tested: fine).
+- Rate limits (new in 2026, per minute): **10/min per IP without a compliant User-Agent**, 200/min with
+  one. Compliant = contact URL or email; `$UserAgent` in Common carries the public repo URL (user OK'd
+  sending it, 2026-12-01). Tested without it: blocked after ~15 quick requests. HTTP 429 → WARN + keep
+  current wallpaper (exit 0). Tasks fire at the minute of install, so colleagues behind one NAT IP are
+  spread over the hour anyway; no RandomDelay needed.
+- Title (`Get-CommonsTitle`): `ImageDescription` (HTML, `iiextmetadatalanguage=en`) → drop
+  `(...)` asides, first sentence (abbreviation-aware: `St.`), cut at the last comma before 80 chars;
+  fallback `ObjectName`. Credit line: `Photo: <Artist>, <licence>, Wikimedia Commons` (CC attribution:
+  author, licence, source; the page URL is in the `.json`).
+
+**Unsplash source selection.** Config has `Topics` (slugs) and `Collections` (IDs). Each run picks *one*
 random source, then a random photo from it — every source weighs equally regardless of size.
 `/photos/random` wants topic **IDs**, so the slug is resolved via `/topics/{slug}` each run.
 Collections need IDs too (names don't work) — `Find-UnsplashCollection.ps1 -Query`/`-Id`/`-Topics`.
@@ -46,7 +70,8 @@ well-formed key = probably the Secret Key was filled in. API guidelines: call
 `links.download_location` per used photo; attribution goes into the `.json` next to each image.
 3 calls per run → hourly is far below the 50 req/h demo limit.
 
-**All API calls go through `Invoke-UnsplashApi` (Common), never `Invoke-RestMethod`.** Unsplash
+**All API calls go through `Invoke-JsonApi` (Common), never `Invoke-RestMethod`.** It also sends
+`$UserAgent`, which Wikimedia requires (image downloads pass `-UserAgent $UserAgent` too). Unsplash
 sends `application/json` without a charset; 5.1 then decodes it as ISO-8859-1, so `Gjógv` landed in
 the `.json` as `GjÃ³gv` (fixed 2026-11-25). The helper decodes the raw bytes as UTF-8. Image downloads
 (`-OutFile`) are binary and unaffected. Keep `.ps1` files ASCII-only — 5.1 reads BOM-less scripts as ANSI.
@@ -64,6 +89,9 @@ the `.json` as `GjÃ³gv` (fixed 2026-11-25). The helper decodes the raw bytes a
   location → `city, country` → `alt_description` → first line of `description` (≤ 80 chars, no URL),
   else only the credit line; credit falls back to `user.username`. The title is logged and stored as
   `caption` in the `.json`.
+- Grayscale JPEGs (black-and-white photos on Commons) load as `Format8bppIndexed`, and
+  `Graphics.FromImage` refuses indexed images: `Add-PhotoCaption` redraws them onto a 24bpp copy
+  first (2026-12-01). Unsplash never served one (imgix always delivers RGB).
 - A caption failure logs WARN and keeps the plain image. GDI+ does no font fallback, so CJK place
   names would show as boxes (none seen yet).
 
@@ -85,6 +113,11 @@ the `.json` as `GjÃ³gv` (fixed 2026-11-25). The helper decodes the raw bytes a
 - **A non-admin session can't see the SYSTEM task** (`Get-ScheduledTask` omits it, `schtasks` says
   "Access is denied"). The installer prints task/script/interval/next run at the end for that reason;
   otherwise verify via the log.
+- **Colleagues install via `Setup.cmd`** → `Setup.ps1` (non-elevated, 5.1): optional guided Unsplash key
+  (opens the pages, reads the key masked, validates it with one call: 401 = probably the Secret Key),
+  then `Start-Process -Verb RunAs` on the installer with *their* `-UserId -RunNow`, then tails the log.
+  The `.cmd` runs `Unblock-File` first: a ZIP download carries Mark of the Web, and `RemoteSigned`
+  (also the tasks' policy) refuses such files.
 - **Installing needs elevation, and `!` runs bash.** Hand the user:
   `! pwsh -NoProfile -Command "Start-Process pwsh -Verb RunAs -ArgumentList '-NoProfile','-NoExit','-File','<repo>/Install-DesktopSwitcher.ps1'"`
   (`<repo>` = absolute repo path with forward slashes; add `'-UserId','DOMAIN\user'` if elevating with a separate admin account, else
@@ -94,3 +127,9 @@ the `.json` as `GjÃ³gv` (fixed 2026-11-25). The helper decodes the raw bytes a
   it). A one-line caption drew an empty band without any error (2026-12-01). Wrap loop/pipeline
   results in `@(…)` before using `.Count` or a `for` over them.
 - `foreach (…) { … } | Format-List` is a parse error — wrap the statement in `$( … )`.
+- **Re-captioning the current wallpaper** (e.g. after a caption fix) needs no new download: take
+  `DesktopImagePath` from the CSP key, rebuild the lines from its `.json` (`caption` + credit), run
+  `Add-PhotoCaption` on the file in place, then `Set-UserWallpaper.ps1` (5.1, as the user). Windows shows
+  a cached copy (`TranscodedWallpaper`), so the file isn't locked, and without the re-apply nothing changes.
+- **Testing a provider without admin:** dot-source Common and call `Get-CommonsPhoto`/`Get-UnsplashPhoto`
+  + `Add-PhotoCaption` on a scratch copy; `Switch-Wallpaper.ps1` itself needs admin for the HKLM CSP write.

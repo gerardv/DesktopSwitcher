@@ -4,7 +4,7 @@
     Registers (or removes) the DesktopSwitcher scheduled tasks.
 
 .DESCRIPTION
-    \DesktopSwitcher\Download  - SYSTEM, every -IntervalHours: Unsplash download + PersonalizationCSP (HKLM)
+    \DesktopSwitcher\Download  - SYSTEM, every -IntervalHours: photo download + PersonalizationCSP (HKLM)
     \DesktopSwitcher\Apply     - -UserId, at logon and on demand: immediate desktop/lock screen refresh
 
 .PARAMETER UserId
@@ -55,7 +55,7 @@ $downloadSettings  = New-ScheduledTaskSettingsSet -StartWhenAvailable -RunOnlyIf
     -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
 
 Register-ScheduledTask -TaskPath $TaskPath -TaskName $DownloadTaskName -Force `
-    -Description "Downloads an Unsplash wallpaper every $IntervalHours hours and sets it via PersonalizationCSP." `
+    -Description "Downloads a wallpaper every $IntervalHours hours and sets it via PersonalizationCSP." `
     -Action $downloadAction -Trigger $downloadTrigger -Principal $downloadPrincipal -Settings $downloadSettings | Out-Null
 Write-Host "Registered $TaskPath$DownloadTaskName (SYSTEM, every $IntervalHours h)"
 

@@ -1,3 +1,4 @@
-# Copy this file to DesktopSwitcher.local.ps1 (gitignored) and fill in your key.
-# Unsplash "Access Key" from https://unsplash.com/oauth/applications
+# Optional: only needed for Unsplash photos (without a key, Wikimedia Commons is used).
+# Setup.cmd can write this file for you. By hand: copy it to DesktopSwitcher.local.ps1 (gitignored)
+# and fill in the Unsplash "Access Key" from https://unsplash.com/oauth/applications
 $UnsplashAccessKey = '<your-access-key>'
